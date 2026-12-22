@@ -5271,7 +5271,7 @@ function seed(){return {cats:[
 var DB=seed();
 try{var raw=localStorage.getItem(LS);if(raw){var p=JSON.parse(raw);if(p&&p.cats)DB=p;}}catch(e){}
 var cart={}; try{cart=JSON.parse(localStorage.getItem(LS+"_cart")||"{}");}catch(e){}
-var view={cat:"all",q:"",tab:"products",editId:"",detail:"",qty:1,checkout:false,page:"shop",adminDetail:"",editImgs:null,draft:null,pendingImgs:[]};
+var view={cat:"all",q:"",tab:"products",editId:"",detail:"",qty:1,checkout:false,page:"shop",adminDetail:"",editImgs:null,draft:null,pendingImgs:[],oldHist:false,oldHistAdmin:false};
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
 function tk(n){return "৳"+Number(n||0).toLocaleString("en-IN");}
 function fmtDT(ts){if(!ts)return "";var d=new Date(ts);if(isNaN(d))return "";return d.toLocaleDateString("bn-BD",{day:"numeric",month:"long",year:"numeric"})+" • "+d.toLocaleTimeString("bn-BD",{hour:"numeric",minute:"2-digit"});}
@@ -5370,8 +5370,7 @@ function loadOrdersRemote(){if(!remoteReady())return Promise.resolve();
 function loadMyOrdersRemote(){if(!remoteReady())return Promise.resolve();
  var ids=myOrderIds();if(!ids.length)return Promise.resolve();
  return Promise.all(ids.map(function(id){return mfetch("https://mantledb.sh/v2/"+ORDERS_NS+"/order/"+id).catch(function(){return null;});}))
- .then(function(list){var got=list.filter(Boolean);if(got.length){var gids={};got.forEach(function(o){gids[o.id]=1;});
-  DB.orders=got.concat((DB.orders||[]).filter(function(o){return !gids[o.id];}));saveLocal();renderShop();}}).catch(function(){});}
+ .then(function(list){var got=list.filter(Boolean);if(got.length){var gids={};got.forEach(function(o){gids[o.id]=1;});var _before=JSON.stringify((DB.orders||[]).filter(function(o){return gids[o.id];}));DB.orders=got.concat((DB.orders||[]).filter(function(o){return !gids[o.id];}));if(JSON.stringify(got)!==_before){saveLocal();renderShop();}}}).catch(function(){});}
 function pushOrderRemote(order){if(!remoteReady())return Promise.resolve(true);
  return mfetch("https://mantledb.sh/v2/"+ORDERS_NS+"/order/"+order.id,{method:"POST",body:JSON.stringify(order)})
  .then(function(){return true;}).catch(function(){return false;});}
@@ -5450,7 +5449,7 @@ function backupSectionHtml(){var sec=bkSecret(),ready=!!(sec.botToken&&sec.group
   '<button class="buy savebtn" data-act="fbbackup" style="background:linear-gradient(135deg,#f59e0b,#ea580c)">☁️ এখনই Firebase-এ ব্যাকআপ পাঠান</button>'+
   '<button class="buy savebtn" data-act="fbrestore" style="background:linear-gradient(135deg,#0891b2,#2563eb)">♻️ Firebase ব্যাকআপ থেকে ফিরিয়ে আনুন</button>';})()+
  '<p class="muted">ব্যাকআপ ফাইলে বট টোকেন বা কোনো গোপন কী থাকে না ভাই।</p></div>';}
-setInterval(function(){if(isAdmin){if(view.tab==="orders")loadOrdersRemote();return;}if(view.page==="history"){loadMyOrdersRemote();return;}if(!view.editId&&!view.draft&&!view.checkout&&!view.detail&&!view.cart&&!(view.pendingImgs||[]).length)loadRemote();},45000);
+var _mnTick=0;setInterval(function(){_mnTick++;var _slow=(_mnTick%4===0);if(isAdmin){if(_slow&&view.tab==="orders")loadOrdersRemote();return;}if(myOrderIds().length)loadMyOrdersRemote();if(_slow&&view.page!=="history"&&!view.editId&&!view.draft&&!view.checkout&&!view.detail&&!view.cart&&!(view.pendingImgs||[]).length)loadRemote();},12000);
 function prod(id){return DB.products.filter(function(x){return x.id===id;})[0];}
 function catName(id){var c=DB.cats.filter(function(x){return x.id===id;})[0];return c?c.name:"";}
 function cartItems(){return Object.keys(cart).map(function(id){var p=prod(id);return p?{p:p,qty:cart[id]}:null;}).filter(Boolean);}
@@ -5853,7 +5852,9 @@ function adminView(){
  }
  if(view.tab==="orders"){
   var st={"pending":"⏳ পেন্ডিং","confirmed":"✅ কনফার্ম","cancelled":"❌ ক্যানসেল","shipped":"🚚 ডেলিভারি দেওয়া হয়েছে","delivered":"✅ ডেলিভারি শেষ হয়েছে"};
-  h+='<div class="panel"><h3>🧾 অর্ডার ('+DB.orders.length+')</h3>'+(DB.orders.length?DB.orders.slice().reverse().map(function(o){
+  var allOrd=DB.orders.slice().reverse();
+  var curOrd=allOrd.filter(function(o){return !isOldOrder(o);}),oldOrd=allOrd.filter(isOldOrder);
+  var ordCard=function(o){
    return '<div style="border:1px solid rgba(255,255,255,.2);border-radius:12px;padding:12px;margin:10px 0;background:rgba(255,255,255,.05);color:#fff"><b>'+esc(o.id)+'</b><br>'+orderTimesHtml(o)+
    o.items.map(function(i){return esc(i.name)+" × "+i.qty+" = "+tk(i.price*i.qty);}).join("<br>")+
    '<br><b>মোট: '+tk(o.total)+'</b>'+(o.paidAmount?' • 💰 পেমেন্ট করেছে: <b>'+tk(o.paidAmount)+'</b>':"")+(o.usdt?' • 💵 <b>'+o.usdt+' USDT</b>'+(o.usdtRate?' (রেট ৳'+o.usdtRate+')':""):"")+' • পেমেন্ট: '+esc(o.pay)+(o.txn?'<br>🧾 TrxID: <b>'+esc(o.txn)+'</b>':"")+(o.screenshot?'<br><details><summary>🖼 পেমেন্টের স্ক্রিনশট দেখুন</summary><img src="'+o.screenshot+'" style="max-width:100%;border-radius:10px"></details>':"")+'<br>👤 '+esc(o.name)+' • 📞 '+esc(o.phone)+'<br>📍 '+esc(o.district)+", "+esc(o.upazila)+", "+esc(o.address)+(o.note?'<br>📝 '+esc(o.note):"")+
@@ -5868,7 +5869,8 @@ function adminView(){
    '<button class="ordbtn" style="background:linear-gradient(135deg,#229ED9,#2563eb)" data-act="orddeliver" data-id="'+o.id+'">🚚 ডেলিভারি দিন</button>'+
    '<button class="ordbtn" style="background:linear-gradient(135deg,#7c3aed,#2563eb)" data-act="orddelivered" data-id="'+o.id+'">✅ ডেলিভারি শেষ</button></div>'+
    '<div class="row" style="margin-top:8px"><select id="st-'+o.id+'" style="flex:1;margin:0">'+Object.keys(st).map(function(k){return '<option value="'+k+'"'+(o.status===k?" selected":"")+'>'+st[k]+'</option>';}).join("")+'</select>'+
-   '<button class="add" data-act="savestatus" data-id="'+o.id+'">স্ট্যাটাস সেভ</button><button class="tab" data-act="delorder" data-id="'+o.id+'">ডিলিট</button></div></div>';}).join(""):'<p class="muted">এখনো কোনো অর্ডার আসেনি</p>')+'</div>';
+   '<button class="add" data-act="savestatus" data-id="'+o.id+'">স্ট্যাটাস সেভ</button><button class="tab" data-act="delorder" data-id="'+o.id+'">ডিলিট</button></div></div>';};
+  h+='<div class="panel"><h3>🧾 চলমান অর্ডার ('+curOrd.length+'টি)</h3>'+(curOrd.length?curOrd.map(ordCard).join(""):'<p class="muted">'+(allOrd.length?'চলমান কোনো অর্ডার নেই ভাই। ডেলিভারি শেষ হওয়া অর্ডারগুলো নিচের 📁 পুরাতন হিস্ট্রিতে আছে।':'এখনো কোনো অর্ডার আসেনি')+'</p>')+oldHistBtn(oldOrd.length,view.oldHistAdmin,"oldhistadmin")+(view.oldHistAdmin?(oldOrd.length?oldOrd.map(ordCard).join(""):'<p class="muted">📁 পুরাতন হিস্ট্রিতে এখনো কিছু নেই ভাই। কোনো অর্ডারের ডেলিভারি একদম শেষ হলে সেটা এখানে জমা হবে।</p>'):"")+'</div>';
  }
  if(view.tab==="settings"){var s=DB.settings;
   h+='<div class="panel sect"><h3>🏷️ সেকশন ১: ওয়েবসাইটের নাম ও লোগো</h3>'+
@@ -5932,17 +5934,55 @@ function adminView(){
  return h+'</div>';
 }
 function myOrderIds(){try{return JSON.parse(localStorage.getItem(LS+"_myorders")||"[]");}catch(e){return[];}}
+function isOldOrder(o){return !!o&&o.status==="delivered";}
+function oldHistBtn(count,open,act){return '<button data-act="'+act+'" style="width:100%;padding:14px;margin:14px 0 4px;border:0;border-radius:14px;background:linear-gradient(135deg,#7c3aed,#2563eb);color:#fff;font-size:16px;font-weight:700;cursor:pointer;box-shadow:0 6px 18px rgba(124,58,237,.45)">📁 পুরাতন হিস্ট্রি ('+count+'টি) '+(open?"▲ বন্ধ করুন":"▼ দেখুন")+'</button>';}
+function notifSeenAt(){try{return Number(localStorage.getItem(LS+"_notifseen")||0);}catch(e){return 0;}}
+function myNotices(){var ids=myOrderIds();var list=[];(DB.orders||[]).forEach(function(o){if(ids.indexOf(o.id)<0)return;(o.notices||[]).forEach(function(n){list.push({oid:o.id,text:n.text,at:n.at||0,items:o.items||[],total:o.total,status:o.status});});});return list.sort(function(a,b){return b.at-a.at;});}
+function unseenNotifCount(){var seen=notifSeenAt();return myNotices().filter(function(n){return n.at>seen;}).length;}
+function notifKey(n){return n.oid+"|"+n.at+"|"+String(n.text||"").slice(0,60);}
+function popupSeenKeys(){try{return JSON.parse(localStorage.getItem(LS+"_notifpopupseen")||"[]");}catch(e){return[];}}
+function markPopupSeen(list){try{var keys=popupSeenKeys();(list||[]).forEach(function(n){var k=notifKey(n);if(keys.indexOf(k)<0)keys.push(k);});localStorage.setItem(LS+"_notifpopupseen",JSON.stringify(keys.slice(-200)));var mx=0;(list||[]).forEach(function(n){if(n.at>mx)mx=n.at;});if(mx>notifSeenAt())localStorage.setItem(LS+"_notifseen",String(mx));}catch(e){}}
+function notifKind(n){var t=String(n.text||"");if(t.indexOf("ডেলিভারি শেষ")>=0)return"delivered";if(t.indexOf("ডেলিভারি দেওয়া")>=0)return"shipped";if(t.indexOf("কনফার্ম হয়েছে")>=0)return"confirmed";if(t.indexOf("ক্যানসেল")>=0||t.indexOf("রিজেক্ট")>=0)return"cancelled";return"";}
+function unseenPopupNotices(){if(isAdmin)return[];var seen=notifSeenAt(),keys=popupSeenKeys();return myNotices().filter(function(n){return n.at>seen&&keys.indexOf(notifKey(n))<0&&notifKind(n);});}
+function notifPopupHtml(){var list=unseenPopupNotices();if(!list.length)return"";
+ var head={"confirmed":"✅ অর্ডার কনফার্ম হয়েছে","shipped":"🚚 ডেলিভারি দেওয়া হয়েছে","delivered":"✅ ডেলিভারি শেষ হয়েছে","cancelled":"❌ অর্ডার ক্যানসেল হয়েছে"};
+ var col={"confirmed":"#16a34a","shipped":"#2563eb","delivered":"#7c3aed","cancelled":"#dc2626"};
+ var cards=list.slice(0,5).map(function(n){var k=notifKind(n);
+  var prods=(n.items||[]).map(function(i){return "🛍️ <b>"+esc(i.name)+"</b> × "+esc(i.qty)+"টি";}).join("<br>");
+  return '<div style="border:2px solid '+col[k]+';border-radius:16px;padding:14px;margin:10px 0;background:rgba(255,255,255,.08);text-align:left">'
+  +'<div style="font-size:21px;font-weight:900;line-height:1.35">'+head[k]+'</div>'
+  +(prods?'<div style="font-size:16px;line-height:1.6;margin-top:8px">'+prods+'</div>':"")
+  +'<div style="font-size:14px;line-height:1.6;margin-top:8px;opacity:.92">'+esc(n.text)+'</div>'
+  +'<div style="font-size:13px;margin-top:8px;opacity:.85">🧾 অর্ডার নম্বর: <b>'+esc(n.oid)+'</b>'+(n.total?' • 💰 মোট: <b>'+tk(n.total)+'</b>':"")+(n.at?' • 🕐 '+esc(fmtDT(n.at)):"")+'</div>'
+  +(k==="delivered"?'<div style="font-size:14px;font-weight:800;margin-top:8px">📁 এই অর্ডারটা এখন পুরাতন হিস্ট্রি বাটনের ভেতরে আছে।</div>':"")
+  +'</div>';}).join("");
+ return '<div id="mn-notifpop" role="dialog" aria-label="নতুন নোটিফিকেশন" style="position:fixed;inset:0;z-index:99999;background:rgba(5,2,20,.72);display:flex;align-items:center;justify-content:center;padding:16px 14px 84px;box-sizing:border-box">'
+ +'<div style="width:100%;max-width:440px;max-height:82vh;overflow:auto;background:linear-gradient(180deg,#241457,#150c36);color:#fff;border:2px solid #f59e0b;border-radius:22px;padding:18px 16px;box-shadow:0 18px 60px rgba(0,0,0,.65);text-align:center;animation:mnnamebounce 1.2s ease-in-out 2">'
+ +'<div style="font-size:44px;line-height:1">🔔</div><h3 style="margin:6px 0 2px;font-size:22px">নতুন নোটিফিকেশন'+(list.length>1?" ("+list.length+"টি)":"")+'</h3>'
+ +'<div style="font-size:14px;opacity:.9">ভাই, আপনার অর্ডারের নতুন খবর এসেছে</div>'+cards
+ +(list.length>5?'<div style="font-size:13px;opacity:.85">আরও '+(list.length-5)+'টি নোটিফিকেশন হিস্ট্রিতে আছে</div>':"")
+ +'<div style="display:flex;gap:8px;margin-top:14px"><button class="buy" style="flex:1;padding:14px;font-size:16px" data-act="notifpop-history">🧾 হিস্ট্রি দেখুন</button>'
+ +'<button class="add" style="flex:1;padding:14px;font-size:16px" data-act="notifpop-close">✕ বন্ধ করুন</button></div></div></div>';}
+function notifBannerHtml(){var list=myNotices();if(!list.length)return"";var seen=notifSeenAt();var fresh=list.filter(function(n){return n.at>seen;});var show=(fresh.length?fresh:list).slice(0,3);var h='<div class="panel" style="border:2px solid #f59e0b;background:linear-gradient(135deg,rgba(245,158,11,.25),rgba(225,29,72,.20))"><h3 style="margin:0 0 6px">🔔 '+(fresh.length?("নতুন নোটিফিকেশন ("+fresh.length+"টি)"):"সর্বশেষ নোটিফিকেশন")+'</h3>';h+=show.map(function(n){return '<div style="padding:8px 0;border-top:1px solid rgba(255,255,255,.18)"><b>'+esc(n.text)+'</b><br><span class="muted">🧾 অর্ডার নম্বর: '+esc(n.oid)+(n.at?" • 🕐 "+esc(fmtDT(n.at)):"")+'</span></div>';}).join("");h+='</div>';markPopupSeen(list);return h;}
 function historyView(){
  var ids=myOrderIds(),mine=DB.orders.filter(function(o){return ids.indexOf(o.id)>=0;}).slice().reverse();
  var st={"pending":"⏳ পেন্ডিং — যাচাই চলছে","confirmed":"✅ কনফার্ম হয়েছে","cancelled":"❌ ক্যানসেল","shipped":"🚚 ডেলিভারি দেওয়া হয়েছে","delivered":"✅ ডেলিভারি শেষ হয়েছে"};
  var h=header("🧾 আমার হিস্ট্রি")+'<div class="wrap2">'+backxHtml("হোমে ফিরে যান");
+ h+=notifBannerHtml();
  if(view.justOrdered)h+=stepsHtml(3)+'<div class="panel" style="border:2px solid #22c55e;text-align:center"><div style="font-size:40px">✅</div><h3>অর্ডার সফল হয়েছে ভাই!</h3><p>অর্ডার নম্বর: <b>'+esc(view.justOrdered.id)+'</b><br>মোট: <b>'+tk(view.justOrdered.total)+'</b> • পেমেন্ট: '+esc(view.justOrdered.pay)+'<br>⏳ আপনার অর্ডার ও পেমেন্ট <b>পেন্ডিং</b> আছে — যাচাই হলেই কনফার্ম করে জানানো হবে। নিচে হিস্ট্রিতে অর্ডারটা দেখুন।</p><button class="buy" style="width:100%;padding:13px" data-act="bnav" data-id="shop">🏠 হোমে যান</button></div>';
- if(!mine.length)return h+'<div class="panel">এখনো কোনো অর্ডার নেই ভাই। প্রোডাক্ট কিনলে অর্ডারের হিস্ট্রি এখানে দেখা যাবে।</div></div>';
- return h+mine.map(function(o){return '<div class="panel"><b>'+esc(o.id)+'</b><br>'+orderTimesHtml(o)+
+ var cur=mine.filter(function(o){return !isOldOrder(o);}),old=mine.filter(isOldOrder);
+ var card=function(o){return '<div class="panel"><b>'+esc(o.id)+'</b><br>'+orderTimesHtml(o)+
   o.items.map(function(i){return esc(i.name)+" × "+i.qty+" = "+tk(i.price*i.qty);}).join("<br>")+
   '<br><b>মোট: '+tk(o.total)+'</b>'+(o.paidAmount?' • 💰 পেমেন্ট করেছেন: <b>'+tk(o.paidAmount)+'</b>':"")+(o.usdt?' • 💵 <b>'+o.usdt+' USDT</b>'+(o.usdtRate?' (রেট ৳'+o.usdtRate+')':""):"")+' • পেমেন্ট: '+esc(o.pay)+(o.txn?'<br>🧾 TrxID: <b>'+esc(o.txn)+'</b>':"")+
   '<div class="notice '+(o.status==="shipped"?"delivered":(o.status||"pending"))+'">🔔 '+esc(st[o.status]||o.status)+(o.notice?'<br>'+esc(o.notice):"")+'</div>'+
-  ((o.notices&&o.notices.length)?o.notices.slice().reverse().map(function(n){return '<div class="muted" style="font-size:12.5px">🔔 '+esc(n.text)+' <span>('+esc(new Date(n.at).toLocaleString())+')</span></div>';}).join(""):"")+'</div>';}).join("")+'</div>';
+  ((o.notices&&o.notices.length)?o.notices.slice().reverse().map(function(n){return '<div class="muted" style="font-size:12.5px">🔔 '+esc(n.text)+' <span>('+esc(new Date(n.at).toLocaleString())+')</span></div>';}).join(""):"")+'</div>';};
+ var out=h;
+ if(!mine.length)out+='<div class="panel">এখনো কোনো অর্ডার নেই ভাই। প্রোডাক্ট কিনলে অর্ডারের হিস্ট্রি এখানে দেখা যাবে।</div>';
+ else if(!cur.length)out+='<div class="panel">চলমান কোনো অর্ডার নেই ভাই। ডেলিভারি শেষ হওয়া অর্ডারগুলো নিচের 📁 পুরাতন হিস্ট্রিতে পাবেন।</div>';
+ else out+=cur.map(card).join("");
+ out+=oldHistBtn(old.length,view.oldHist,"oldhist");
+ if(view.oldHist)out+=old.length?old.map(card).join(""):'<div class="panel">📁 পুরাতন হিস্ট্রিতে এখনো কিছু নেই ভাই। কোনো অর্ডারের ডেলিভারি একদম শেষ হলে সেটা এখানে জমা হবে।</div>';
+ return out+'</div>';
 }
 function supportView(){
  var sup=DB.settings.supportId||"";if(!sup){try{sup=(window.S&&S.settings&&S.settings.supportLink)||"";}catch(e){}}
@@ -5967,11 +6007,13 @@ function profileView(){
 function bottomNav(){if(isAdmin)return "";
  var items=[["shop","🏠","হোম"],["history","🧾","হিস্ট্রি"],["support","🎧","সাপোর্ট"],["profile","👤","প্রোফাইল"]];
  var cur=view.cart?"shop":view.page;
+ var nb=0;try{nb=unseenNotifCount();}catch(e){}
  return '<div class="bnav">'+items.map(function(it){
-  return '<button data-act="bnav" data-id="'+it[0]+'" class="'+(cur===it[0]?"on":"")+'"><span class="ic">'+it[1]+'</span>'+it[2]+'</button>';
+  var badge=(it[0]==="history"&&nb>0)?'<span style="position:absolute;top:2px;right:calc(50% - 28px);background:#e11d48;color:#fff;border-radius:999px;min-width:20px;height:20px;line-height:20px;font-size:11px;font-weight:800;padding:0 5px;box-shadow:0 2px 8px rgba(225,29,72,.6)">'+(nb>9?"9+":nb)+'</span>':"";
+  return '<button data-act="bnav" data-id="'+it[0]+'" class="'+(cur===it[0]?"on":"")+'" style="position:relative"><span class="ic">'+it[1]+'</span>'+it[2]+badge+'</button>';
  }).join("")+'</div>';
 }
-function renderShop(){syncSplash();root.innerHTML=(isAdmin?(adminLoggedIn()?adminView():adminLoginView()):(view.cart?cartView():(view.page==="history"?historyView():(view.page==="support"?supportView():(view.page==="profile"?profileView():userHome())))))+footerHtml()+bottomNav();
+function renderShop(){syncSplash();root.innerHTML=(isAdmin?(adminLoggedIn()?adminView():adminLoginView()):(view.cart?cartView():(view.page==="history"?historyView():(view.page==="support"?supportView():(view.page==="profile"?profileView():userHome())))))+footerHtml()+bottomNav()+notifPopupHtml();
  var q=document.getElementById("mnps-q");if(q)q.oninput=function(){view.q=q.value;var pos=q.selectionStart;renderShop();var n=document.getElementById("mnps-q");n.focus();n.setSelectionRange(pos,pos);};
  var dq=document.getElementById("detail-qty");if(dq)dq.oninput=function(){var n=parseInt(dq.value,10);view.qty=(isNaN(n)||n<1)?1:n;var t=document.getElementById("detail-total");if(t)t.textContent=tk(Number(dq.dataset.price||0)*view.qty);};
  Array.prototype.forEach.call(document.querySelectorAll(".cart-qty"),function(inp){
@@ -6009,7 +6051,11 @@ function collectSettingsForm(){
 root.addEventListener("change",function(e){if(e.target&&e.target.id==="bk-auto"){var b=document.createElement("button");b.setAttribute("data-act","bkauto");b.style.display="none";root.appendChild(b);b.click();b.remove();}});
 root.addEventListener("click",function(ev){
  var b=ev.target.closest("[data-act]");if(!b)return;var act=b.dataset.act,id=b.dataset.id;
- if(act==="bnav"){view.page=id;view.cart=false;view.checkout=false;view.payStep=false;view.detail="";if(id!=="history")view.justOrdered=null;renderShop();root.scrollTop=0;if(id==="history")loadMyOrdersRemote();}
+ if(act==="notifpop-close"){var _sc=root.scrollTop;markPopupSeen(unseenPopupNotices());renderShop();root.scrollTop=_sc;}
+ else if(act==="notifpop-history"){markPopupSeen(unseenPopupNotices());view.page="history";view.cart=false;view.checkout=false;view.payStep=false;view.detail="";renderShop();root.scrollTop=0;loadMyOrdersRemote();}
+ else if(act==="bnav"){view.page=id;view.cart=false;view.checkout=false;view.payStep=false;view.detail="";if(id!=="history")view.justOrdered=null;renderShop();root.scrollTop=0;if(id==="history")loadMyOrdersRemote();}
+ else if(act==="oldhist"){var _st1=root.scrollTop;view.oldHist=!view.oldHist;renderShop();root.scrollTop=_st1;}
+ else if(act==="oldhistadmin"){var _st2=root.scrollTop;view.oldHistAdmin=!view.oldHistAdmin;renderShop();root.scrollTop=_st2;}
  else if(act==="close")root.style.display="none";
  else if(act==="cat"){view.cat=id;view.sub="";view.detail="";renderShop();}
  else if(act==="subcat"){view.sub=id;view.detail="";renderShop();}
@@ -6112,11 +6158,11 @@ root.addEventListener("click",function(ev){
   var oo=DB.orders.filter(function(x){return x.id===id;})[0];if(!oo)return;
   oo.deliveryDays=val("dd-"+id);oo.deliveryNote=val("dn-"+id);
   var msg="";
-  if(act==="ordapprove"){oo.status="confirmed";oo.confirmedAt=Date.now();msg="✅ আপনার অর্ডার কনফার্ম হয়েছে ভাই! পেমেন্ট ঠিক আছে, প্রোডাক্ট পাঠানোর ব্যবস্থা হচ্ছে।";
+  if(act==="ordapprove"){oo.status="confirmed";oo.confirmedAt=Date.now();msg="✅ আপনার অর্ডার কনফার্ম হয়েছে ভাই! অর্ডার নম্বর: "+oo.id+"। পেমেন্ট ঠিক আছে, প্রোডাক্ট পাঠানোর ব্যবস্থা হচ্ছে। ডেলিভারি দিলে আবার নোটিফিকেশনে জানানো হবে।";
    if(!oo.stockDone){oo.stockDone=true;(oo.items||[]).forEach(function(it){var pp=DB.products.filter(function(x){return x.name===it.name;})[0];if(pp&&pp.stock!=null)pp.stock=Math.max(0,pp.stock-it.qty);});}}
-  else if(act==="ordreject"){oo.status="cancelled";oo.cancelledAt=Date.now();msg="❌ দুঃখিত ভাই, আপনার অর্ডারটি রিজেক্ট/ক্যানসেল করা হয়েছে। বিস্তারিত জানতে সাপোর্টে মেসেজ করুন।";}
-  else if(act==="orddeliver"){oo.status="shipped";oo.shippedAt=Date.now();msg="🚚 আপনার প্রোডাক্ট ডেলিভারি দেওয়া হয়েছে ভাই!"+(oo.deliveryDays?" "+oo.deliveryDays+"-এর মধ্যে পৌঁছাবে।":"")+(oo.deliveryNote?" "+oo.deliveryNote:"");}
-  else{oo.status="delivered";oo.deliveredAt=Date.now();msg="✅ ডেলিভারি শেষ হয়েছে ভাই! প্রোডাক্ট পৌঁছে গেছে"+(oo.deliveryNote?" — "+oo.deliveryNote:"")+"। ধন্যবাদ!";}
+  else if(act==="ordreject"){oo.status="cancelled";oo.cancelledAt=Date.now();msg="❌ দুঃখিত ভাই, আপনার অর্ডারটি রিজেক্ট/ক্যানসেল করা হয়েছে। অর্ডার নম্বর: "+oo.id+"। বিস্তারিত জানতে সাপোর্টে মেসেজ করুন।";}
+  else if(act==="orddeliver"){oo.status="shipped";oo.shippedAt=Date.now();msg="🚚 আপনার প্রোডাক্ট ডেলিভারি দেওয়া হয়েছে ভাই! অর্ডার নম্বর: "+oo.id+"।"+(oo.deliveryDays?" "+oo.deliveryDays+"-এর মধ্যে পৌঁছাবে।":"")+(oo.deliveryNote?" "+oo.deliveryNote:"")+" প্রোডাক্ট হাতে পেলে ডেলিভারি শেষের নোটিফিকেশন আসবে।";}
+  else{oo.status="delivered";oo.deliveredAt=Date.now();msg="✅ ডেলিভারি শেষ হয়েছে ভাই! প্রোডাক্ট পৌঁছে গেছে"+(oo.deliveryNote?" — "+oo.deliveryNote:"")+"। অর্ডার নম্বর: "+oo.id+"। এই অর্ডারটা এখন 📁 পুরাতন হিস্ট্রি বাটনের ভেতরে আছে। ধন্যবাদ!";}
   oo.notice=msg;if(!oo.notices)oo.notices=[];oo.notices.push({text:msg,at:Date.now()});
   saveLocal();renderShop();
   pushOrderRemote(oo).then(function(ok){save();alert(ok?("✅ হয়ে গেছে ভাই — ক্রেতার হিস্ট্রিতে নোটিফিকেশন চলে গেছে।\n"+msg):"⚠️ অনলাইনে পাঠানো যায়নি ভাই, ইন্টারনেট ঠিক করে আবার বাটনে ট্যাপ করুন।");});
@@ -6126,7 +6172,7 @@ root.addEventListener("click",function(ev){
    if(o.status==="confirmed"&&!o.stockDone){o.stockDone=true;
     (o.items||[]).forEach(function(it){var pp=DB.products.filter(function(x){return x.name===it.name;})[0];
      if(pp&&pp.stock!=null)pp.stock=Math.max(0,pp.stock-it.qty);});}
-   var _sm={"pending":"⏳ আপনার অর্ডার ও পেমেন্ট পেন্ডিং আছে — যাচাই চলছে।","confirmed":"✅ আপনার অর্ডার কনফার্ম হয়েছে ভাই!","cancelled":"❌ আপনার অর্ডার ক্যানসেল করা হয়েছে।","shipped":"🚚 আপনার প্রোডাক্ট ডেলিভারি দেওয়া হয়েছে ভাই!","delivered":"✅ ডেলিভারি শেষ হয়েছে ভাই!"};o.notice=_sm[o.status]||o.notice;if(!o.notices)o.notices=[];o.notices.push({text:o.notice,at:Date.now()});saveLocal();pushOrderRemote(o);save();renderShop();alert("✅ স্ট্যাটাস সেভ হয়েছে — ক্রেতার হিস্ট্রিতে নোটিফিকেশন গেছে");}
+   var _sm={"pending":"⏳ আপনার অর্ডার ও পেমেন্ট পেন্ডিং আছে ভাই — যাচাই চলছে। অর্ডার নম্বর: "+o.id+"।","confirmed":"✅ আপনার অর্ডার কনফার্ম হয়েছে ভাই! অর্ডার নম্বর: "+o.id+"। প্রোডাক্ট পাঠানোর ব্যবস্থা হচ্ছে।","cancelled":"❌ দুঃখিত ভাই, আপনার অর্ডার ক্যানসেল করা হয়েছে। অর্ডার নম্বর: "+o.id+"। বিস্তারিত জানতে সাপোর্টে মেসেজ করুন।","shipped":"🚚 আপনার প্রোডাক্ট ডেলিভারি দেওয়া হয়েছে ভাই! অর্ডার নম্বর: "+o.id+"।","delivered":"✅ ডেলিভারি শেষ হয়েছে ভাই! অর্ডার নম্বর: "+o.id+"। এই অর্ডারটা এখন 📁 পুরাতন হিস্ট্রি বাটনের ভেতরে আছে। ধন্যবাদ!"};o.notice=_sm[o.status]||o.notice;if(!o.notices)o.notices=[];o.notices.push({text:o.notice,at:Date.now()});saveLocal();pushOrderRemote(o);save();renderShop();alert("✅ স্ট্যাটাস সেভ হয়েছে — ক্রেতার হিস্ট্রিতে নোটিফিকেশন গেছে");}
  else if(act==="delorder"){if(confirm("অর্ডার ডিলিট করবেন?")){DB.orders=DB.orders.filter(function(x){return x.id!==id;});saveLocal();
    if(remoteReady())mfetch("https://mantledb.sh/v2/"+ORDERS_NS+"/order/"+id,{method:"DELETE"}).catch(function(){});
    renderShop();}}
